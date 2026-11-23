@@ -28,6 +28,7 @@ jobs:
           path: BilbiliAtvDemo.ipa
           archive: false
           if-no-files-found: error
+          retention-days: 7
 
       # - name: List, filter and delete artifacts
       #   if: github.ref == 'refs/heads/main' && github.event_name == 'push'
