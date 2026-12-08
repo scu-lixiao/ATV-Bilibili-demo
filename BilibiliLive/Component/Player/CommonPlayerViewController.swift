@@ -161,9 +161,11 @@ extension CommonPlayerViewController {
     }
 
     private func observePlayerItem(_ playerItem: AVPlayerItem) {
-        statusObserver = playerItem.observe(\.status, options: [.new, .old]) {
+        // 接上播放器时 item 可能已经就绪（比如预加载过），带 .initial 让当前状态也走一遍；
+        // 只处理当前 item 的状态，避免旧 item 的回调作用到新播放器上
+        statusObserver = playerItem.observe(\.status, options: [.initial, .new, .old]) {
             [weak self] item, _ in
-            guard let self, let player = playerVC.player else { return }
+            guard let self, let player = playerVC.player, player.currentItem === item else { return }
             switch item.status {
             case .readyToPlay:
                 isEnd = false
