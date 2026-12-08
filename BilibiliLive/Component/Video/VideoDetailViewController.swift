@@ -869,8 +869,10 @@ class RelatedVideoCell: BLMotionCollectionViewCell {
     }
 
     private func startScroll() {
-        titleLabel.restartLabel()
+        // 先解除 holdScrolling 再 restart：restartLabel 在 holdScrolling 为 true 时只停止不滚动，
+        // tvOS 27 上之后再解除 holdScrolling 也不会开始滚动
         titleLabel.holdScrolling = false
+        titleLabel.restartLabel()
     }
 
     private func stopScroll() {
