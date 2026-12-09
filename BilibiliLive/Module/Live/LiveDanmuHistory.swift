@@ -40,7 +40,9 @@ final class LiveDanmuHistoryStore {
     private static let trimCount = 200
 
     let roomID: Int
-    /// 当次开播标识（get_info 返回的 live_time）
+    /// 本场开播时间（unix 秒），未知时为 nil
+    let sessionStart: TimeInterval?
+    /// 当次开播标识，由开播时间生成，用来判断本地记录是不是同一场
     let sessionKey: String
     private(set) var items = [LiveDanmuHistoryItem]()
     let onChange = PassthroughSubject<Change, Never>()
@@ -55,9 +57,10 @@ final class LiveDanmuHistoryStore {
         let items: [LiveDanmuHistoryItem]
     }
 
-    init(roomID: Int, sessionKey: String) {
+    init(roomID: Int, sessionStart: TimeInterval?) {
         self.roomID = roomID
-        self.sessionKey = sessionKey
+        self.sessionStart = sessionStart
+        sessionKey = sessionStart.map { String(Int($0)) } ?? "unknown"
         loadFromDisk()
         cancellable = NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in self?.saveNow() }
@@ -177,8 +180,7 @@ final class LiveDanmuHistoryStore {
     /// 拉取服务端近期弹幕（接口仅返回最近约 10 条，未登录时可能为空），只保留本场开播之后的
     func loadRemoteHistory() async {
         guard let list = try? await WebRequest.requestLiveDanmuHistory(roomID: roomID), !list.isEmpty else { return }
-        let start = Self.parseBeijingTime(sessionKey)
-        let filtered = list.filter { start == nil || $0.time >= start! }
+        let filtered = list.filter { item in sessionStart.map { item.time >= $0 } ?? true }
         await MainActor.run {
             merge(filtered)
         }

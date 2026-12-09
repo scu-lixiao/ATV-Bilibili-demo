@@ -111,8 +111,8 @@ class LivePlayerViewModel {
     private let room: LiveRoom
     private var danMuProvider: LiveDanMuProvider?
     private var retryCount = 0
-    /// 本场开播时间（room_init 的 live_time），弹幕历史按它区分场次
-    private var liveTime: String?
+    /// 本场开播时间（unix 秒），弹幕历史按它区分场次
+    private var liveStartTime: TimeInterval?
 
     private func refreshRoomsID() async throws {
         let info = try await WebRequest.requestLiveRoomInit(roomID: roomID)
@@ -120,7 +120,7 @@ class LivePlayerViewModel {
             throw LiveError.noLiving
         }
         roomID = info.room_id
-        liveTime = info.live_time
+        liveStartTime = info.liveStartTime
     }
 
     private func initPlayer() async throws {
@@ -176,9 +176,8 @@ class LivePlayerViewModel {
         danMuProvider = LiveDanMuProvider(roomID: roomID, removeDup: Settings.enableDanmuRemoveDup)
         let danmuPlugin = DanmuViewPlugin(provider: danMuProvider!)
 
-        // 弹幕历史只保留本场直播的；未开播时 live_time 为 "0000-00-00 00:00:00"
-        let sessionKey = liveTime.flatMap { $0.hasPrefix("0000") ? nil : $0 } ?? "unknown"
-        let historyStore = LiveDanmuHistoryStore(roomID: roomID, sessionKey: sessionKey)
+        // 弹幕历史只保留本场直播的
+        let historyStore = LiveDanmuHistoryStore(roomID: roomID, sessionStart: liveStartTime)
         danMuProvider?.historyStore = historyStore
         Task { await historyStore.loadRemoteHistory() }
 
@@ -219,10 +218,32 @@ extension WebRequest {
         return try await request(url: EndPoint.liveRoomInfo, parameters: ["room_id": roomID])
     }
 
-    struct LiveRoomInit: Codable {
+    struct LiveRoomInit: Decodable {
         var live_status: Int
         var room_id: Int
-        var live_time: String?
+        /// 本场开播时间（unix 秒），未开播或认不出时为 nil
+        var liveStartTime: TimeInterval?
+
+        enum CodingKeys: String, CodingKey {
+            case live_status, room_id, live_time
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            live_status = try container.decode(Int.self, forKey: .live_status)
+            room_id = try container.decode(Int.self, forKey: .room_id)
+            // live_time 只给弹幕历史分场次用，格式认不出也不能让起播失败。
+            // room_init 返回 unix 秒（未开播时是 -62170012800，即 0000 年），也兼容北京时间字符串
+            let start: TimeInterval?
+            if let seconds = try? container.decode(Double.self, forKey: .live_time) {
+                start = seconds
+            } else if let string = try? container.decode(String.self, forKey: .live_time) {
+                start = LiveDanmuHistoryStore.parseBeijingTime(string)
+            } else {
+                start = nil
+            }
+            liveStartTime = start.flatMap { $0 > 0 ? $0 : nil }
+        }
     }
 
     static func requestLiveRoomInit(roomID: Int) async throws -> LiveRoomInit {
