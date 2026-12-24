@@ -15,6 +15,7 @@ class LoginViewController: UIViewController {
     var currentLevel: Int = 0, finalLevel: Int = 200
     var timer: Timer?
     var oauthKey: String = ""
+    private var didLogin = false
 
     static func create() -> LoginViewController {
         let loginVC = UIStoryboard(name: "Main", bundle: Bundle.main).instantiateViewController(identifier: "Login") as! LoginViewController
@@ -75,22 +76,26 @@ class LoginViewController: UIViewController {
     func didValidationSuccess() {
         qrcodeImageView.image = nil
         AppDelegate.shared.showTabBar()
-        stopValidationTimer()
     }
 
     func loopValidation() {
         ApiRequest.verifyLoginQR(code: oauthKey) {
             [weak self] state in
-            guard let self = self else { return }
+            // 登录成功后忽略仍在途中的轮询结果，避免过期回调重新生成二维码
+            guard let self = self, !self.didLogin else { return }
             switch state {
             case .expire:
                 self.initValidation()
             case .waiting:
                 break
             case let .success(token):
-                print(token)
+                self.didLogin = true
+                self.stopValidationTimer()
                 UserDefaults.standard.set(codable: token, forKey: "token")
-                self.didValidationSuccess()
+                // 先访问主页拿到 buvid3 等网页 Cookie 再进入首页，否则直播列表可能返回 -352
+                WebRequest.requestIndex { [weak self] in
+                    self?.didValidationSuccess()
+                }
             case .fail:
                 break
             }

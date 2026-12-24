@@ -96,9 +96,6 @@ enum ApiRequest {
             switch response.result {
             case let .success(data):
                 let json = JSON(data)
-                #if DEBUG
-                    print(json)
-                #endif
                 let errorCode = json["code"].intValue
                 if errorCode != 0 {
                     if errorCode == -101 {
@@ -237,13 +234,14 @@ enum ApiRequest {
     }
 
     static func refreshToken() {
-        AF.cancelAllRequests()
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         request(EndPoint.refresh, method: .post, parameters: ["refresh_token": getToken()?.refreshToken ?? ""], decoder: decoder) {
             (result: Result<LoginResp, RequestError>) in
             switch result {
             case var .success(res):
+                // 刷新期间可能已退出登录，不要把旧账号写回去
+                guard getToken()?.mid == res.tokenInfo.mid else { return }
                 res.tokenInfo.expireDate = Date().addingTimeInterval(TimeInterval(res.tokenInfo.expiresIn))
                 CookieHandler.shared.saveCookie(list: res.cookieInfo.toCookies())
                 UserDefaults.standard.set(codable: res.tokenInfo, forKey: "token")
