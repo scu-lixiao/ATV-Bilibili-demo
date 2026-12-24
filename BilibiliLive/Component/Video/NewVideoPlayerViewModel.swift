@@ -8,6 +8,13 @@
 import Combine
 import UIKit
 
+/// 详情页已请求到的播放器信息，aid 和 cid 都匹配时供播放器复用一次
+struct InitialPlayerInfo {
+    let aid: Int
+    let cid: Int
+    let info: PlayerInfo
+}
+
 struct PlayerDetailData {
     let aid: Int
     let cid: Int
@@ -36,11 +43,13 @@ class VideoPlayerViewModel {
     private let danmuProvider = VideoDanmuProvider(enableDanmuFilter: Settings.enableDanmuFilter,
                                                    enableDanmuRemoveDup: Settings.enableDanmuRemoveDup)
     private var videoDetail: VideoDetail?
+    private var initialPlayerInfo: InitialPlayerInfo?
     private var cancellable = Set<AnyCancellable>()
     private var danmuLoadTask: Task<Void, Never>?
 
-    init(playInfo: PlayInfo) {
+    init(playInfo: PlayInfo, initialPlayerInfo: InitialPlayerInfo? = nil) {
         self.playInfo = playInfo
+        self.initialPlayerInfo = initialPlayerInfo
     }
 
     /// 详情页已经请求过 VideoDetail，起播时直接复用，省掉一次请求。需在 load() 之前设置
@@ -87,16 +96,21 @@ class VideoPlayerViewModel {
         videoDetail = try? await WebRequest.requestDetailVideo(aid: playInfo.aid)
     }
 
+    /// 只用一次：之后的连播、重播都要重新请求，才能拿到最新的播放进度
+    private func takeInitialPlayerInfo() -> PlayerInfo? {
+        guard let initial = initialPlayerInfo.take(), !playInfo.isBangumi,
+              initial.aid == playInfo.aid, initial.cid == playInfo.cid else { return nil }
+        return initial.info
+    }
+
     private func fetchVideoData() async throws -> PlayerDetailData {
         assert(playInfo.isCidVaild)
         let aid = playInfo.aid
         let cid = playInfo.cid!
-        async let infoReq = try? WebRequest.requestPlayerInfo(aid: aid, cid: cid)
+        var info = takeInitialPlayerInfo()
         async let detailUpdate: () = updateVideoDetailIfNeeded()
+        let playData: VideoPlayURLInfo
         do {
-            let playData: VideoPlayURLInfo
-            var clipInfos: [VideoPlayURLInfo.ClipInfo]?
-
             if playInfo.isBangumi {
                 do {
                     playData = try await WebRequest.requestPcgPlayUrl(aid: aid, cid: cid)
@@ -110,35 +124,35 @@ class VideoPlayerViewModel {
                         throw err
                     }
                 }
-
-                clipInfos = playData.clip_info_list
             } else {
                 playData = try await WebRequest.requestPlayUrl(aid: aid, cid: cid)
             }
-
-            let info = await infoReq
-            _ = await detailUpdate
-
-            var detail = PlayerDetailData(aid: playInfo.aid, cid: playInfo.cid!, epid: playInfo.epid, seasonId: playInfo.seasonId, subType: playInfo.subType, detail: videoDetail, clips: clipInfos, playerInfo: info, videoPlayURLInfo: playData)
-
-            // 优先使用详情页传入的进度（番剧的进度只能从 user_status 获取）
-            let lastPlayCid = playInfo.lastPlayCid ?? info?.last_play_cid ?? 0
-            let playTimeInSecond = playInfo.playTimeInSecond ?? info?.playTimeInSecond ?? 0
-            if lastPlayCid == cid, playData.dash.duration - playTimeInSecond > 5, Settings.continuePlay {
-                detail.playerStartPos = playTimeInSecond
-            }
-
-            return detail
-
         } catch let err {
             if case let .statusFail(code, message) = err as? RequestError {
                 throw "\(code) \(message)，可能需要大会员"
-            } else if await infoReq?.is_upower_exclusive == true {
+            } else if info?.is_upower_exclusive == true {
                 throw "该视频为充电专属视频 \(err)"
             } else {
                 throw err
             }
         }
+
+        // 取流成功后再请求播放器信息：两个接口并发可能触发风控，使取流只返回 v_voucher（上游 #229）
+        if info == nil {
+            info = try? await WebRequest.requestPlayerInfo(aid: aid, cid: cid)
+        }
+        _ = await detailUpdate
+
+        var detail = PlayerDetailData(aid: aid, cid: cid, epid: playInfo.epid, seasonId: playInfo.seasonId, subType: playInfo.subType, detail: videoDetail, clips: playInfo.isBangumi ? playData.clip_info_list : nil, playerInfo: info, videoPlayURLInfo: playData)
+
+        // 优先使用详情页传入的进度（番剧的进度只能从 user_status 获取）
+        let lastPlayCid = playInfo.lastPlayCid ?? info?.last_play_cid ?? 0
+        let playTimeInSecond = playInfo.playTimeInSecond ?? info?.playTimeInSecond ?? 0
+        if lastPlayCid == cid, playData.dash.duration - playTimeInSecond > 5, Settings.continuePlay {
+            detail.playerStartPos = playTimeInSecond
+        }
+
+        return detail
     }
 
     /// 连播：重新加载整组插件。片头片尾、空降助手、蒙版、投屏时长等都和视频绑定，

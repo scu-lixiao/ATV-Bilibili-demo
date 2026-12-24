@@ -62,8 +62,8 @@ class VideoPlayerViewController: CommonPlayerViewController {
 
     var nextProvider: VideoNextProvider?
 
-    init(playInfo: PlayInfo) {
-        viewModel = VideoPlayerViewModel(playInfo: playInfo)
+    init(playInfo: PlayInfo, initialPlayerInfo: InitialPlayerInfo? = nil) {
+        viewModel = VideoPlayerViewModel(playInfo: playInfo, initialPlayerInfo: initialPlayerInfo)
         super.init(nibName: nil, bundle: nil)
     }
 

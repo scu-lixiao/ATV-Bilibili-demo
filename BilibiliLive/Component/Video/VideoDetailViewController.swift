@@ -114,6 +114,9 @@ class VideoDetailViewController: UIViewController {
     private var lastPlayCid: Int?
     private var playTimeInSecond: Int?
     private var subType: Int?
+    /// 直接进入播放器时由播放器自己请求播放器信息，详情页不再重复请求
+    private var startsPlaybackImmediately = false
+    private var initialPlayerInfo: InitialPlayerInfo?
     private var data: VideoDetail?
     @IBOutlet var scrollView: UIScrollView!
     private var didSentCoins = 0 {
@@ -175,7 +178,7 @@ class VideoDetailViewController: UIViewController {
         }
         ambientLightingView.lightingIntensity = 0.25
         
-        Task { await fetchData() }
+        Task { await fetchData(loadPlayerInfo: !startsPlaybackImmediately) }
 
         pageCollectionView.register(BLTextOnlyCollectionViewCell.self, forCellWithReuseIdentifier: String(describing: BLTextOnlyCollectionViewCell.self))
         pageCollectionView.collectionViewLayout = makePageCollectionViewLayout()
@@ -298,6 +301,7 @@ class VideoDetailViewController: UIViewController {
     }
 
     func present(from vc: UIViewController, direatlyEnterVideo: Bool = Settings.direatlyEnterVideo) {
+        startsPlaybackImmediately = direatlyEnterVideo
         if !direatlyEnterVideo {
             vc.present(self, animated: true)
         } else {
@@ -318,7 +322,8 @@ class VideoDetailViewController: UIViewController {
         present(alertVC, animated: true, completion: nil)
     }
 
-    private func fetchData() async {
+    private func fetchData(loadPlayerInfo: Bool = true) async {
+        initialPlayerInfo = nil
         scrollView.setContentOffset(.zero, animated: false)
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
@@ -369,15 +374,23 @@ class VideoDetailViewController: UIViewController {
                     updatePlayProgressIfNeeded(progress: info.user_status?.progress, episode: epi)
                 }
             }
-            if !isBangumi, let playerInfo = try? await WebRequest.requestPlayerInfo(aid: aid, cid: cid == 0 ? data.View.cid : cid) {
-                // 多 P 视频未指定分 P 时，从上次看到的分 P 开始
-                if cid == 0 {
-                    cid = playerInfo.last_play_cid > 0 ? playerInfo.last_play_cid : data.View.cid
+            if !isBangumi, loadPlayerInfo {
+                let requestedAid = aid
+                let requestedCid = cid == 0 ? data.View.cid : cid
+                if let playerInfo = try? await WebRequest.requestPlayerInfo(aid: requestedAid, cid: requestedCid) {
+                    initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, info: playerInfo)
+                    // 多 P 视频未指定分 P 时，从上次看到的分 P 开始
+                    if cid == 0 {
+                        cid = playerInfo.last_play_cid > 0 ? playerInfo.last_play_cid : data.View.cid
+                    }
+                    if playerInfo.last_play_cid == cid {
+                        playTimeInSecond = playerInfo.playTimeInSecond
+                        lastPlayCid = playerInfo.last_play_cid
+                    }
                 }
-                if playerInfo.last_play_cid == cid {
-                    playTimeInSecond = playerInfo.playTimeInSecond
-                    lastPlayCid = playerInfo.last_play_cid
-                }
+            }
+            if !isBangumi, cid == 0 {
+                cid = data.View.cid
             }
             update(with: data)
         } catch let err {
@@ -548,7 +561,7 @@ class VideoDetailViewController: UIViewController {
     }
 
     @IBAction func actionPlay(_ sender: Any) {
-        let player = VideoPlayerViewController(playInfo: makePlayInfo(aid: aid, cid: cid, epid: epid))
+        let player = VideoPlayerViewController(playInfo: makePlayInfo(aid: aid, cid: cid, epid: epid), initialPlayerInfo: initialPlayerInfo.take())
         player.data = data
         if pages.count > 0, let index = pages.firstIndex(where: { $0.cid == cid }) {
             let seq = makePlaySequence(from: pages.dropFirst(index))
@@ -670,7 +683,7 @@ extension VideoDetailViewController: UICollectionViewDelegate {
         switch collectionView {
         case pageCollectionView:
             let page = pages[indexPath.item]
-            let player = VideoPlayerViewController(playInfo: makePlayInfo(aid: isBangumi ? page.page : aid, cid: page.cid, epid: page.epid))
+            let player = VideoPlayerViewController(playInfo: makePlayInfo(aid: isBangumi ? page.page : aid, cid: page.cid, epid: page.epid), initialPlayerInfo: initialPlayerInfo.take())
             player.data = isBangumi ? nil : data
 
             let seq = makePlaySequence(from: pages.dropFirst(indexPath.item))
