@@ -34,7 +34,7 @@ enum SponsorBlockRequest {
         case sponsor
     }
 
-    static let sponsorBlockAPI = "https://bsbsb.top/api/skipSegments/"
+    static let sponsorBlockAPI = "https://bsb.prts.cc/api/skipSegments/"
 
     static func getSkipSegments(bvid: String) async throws -> [SkipSegment] {
         class Infos: Codable {
@@ -54,7 +54,8 @@ enum SponsorBlockRequest {
             let segs = response.filter({ $0.videoID == bvid })
                 .map({ $0.segments })
                 .flatMap({ $0 })
-                .filter({ $0.vaild })
+                // 服务端还会返回 full（整个视频都是广告，区间为 0-0）等类型，它们不是可跳过的片段
+                .filter({ $0.vaild && $0.actionType == "skip" })
             return segs
         } catch {
             throw error
